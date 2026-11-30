@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tracing::{debug, info};
 
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
+
 use crate::article::Article;
 use crate::config::{GeminiConfig, Lang, SectionConfig, TopicsConfig};
 use crate::text::truncate_chars;
@@ -31,6 +34,19 @@ pub struct LlmItem {
     /// Index in the ALREADY PUBLISHED list if this is the same story with
     /// nothing really new, else -1. Such items are dropped in code.
     pub repeat_of: i64,
+}
+
+/// Everything the prompt needs besides the articles.
+#[derive(Debug, Clone, Copy)]
+pub struct PromptCtx<'a> {
+    pub topics: &'a TopicsConfig,
+    pub sections: &'a [SectionConfig],
+    pub lang: Lang,
+    /// Headlines of the last digests, for `repeat_of`.
+    pub published: &'a [String],
+    /// Timezone of the readers: article times and NOW are shown in it.
+    pub tz: Tz,
+    pub now: DateTime<Utc>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,14 +125,20 @@ pub fn response_schema(sections: &[SectionConfig], topics: &TopicsConfig, lang: 
 }
 
 /// The user prompt: topic rules plus one compact line per article.
-pub fn build_prompt(
-    articles: &[Article],
-    topics: &TopicsConfig,
-    sections: &[SectionConfig],
-    lang: Lang,
-    published: &[String],
-) -> String {
+pub fn build_prompt(articles: &[Article], ctx: &PromptCtx) -> String {
+    let PromptCtx {
+        topics,
+        sections,
+        lang,
+        published,
+        tz,
+        now,
+    } = *ctx;
     let mut p = String::new();
+    p.push_str(&format!(
+        "NOW: {} (Spain time). Every article below has its publication time.\n\n",
+        now.with_timezone(&tz).format("%d.%m.%Y %H:%M")
+    ));
     p.push_str("TOPICS we cover (field `topics`), keep only stories that fit one of them:\n");
     for t in &topics.catalog {
         p.push_str(&format!("- {}: {}\n", t.key, t.description));
@@ -150,7 +172,18 @@ pub fn build_prompt(
            town or a topic (measles and an egg recall are two items; inflation and the stock \
            market are two items). A title must name one concrete event; a generic title like \
            \"News of Asturias\" or \"Infrastructure news\" means you merged events, split them.\n\
-         - topics: 1-3 keys from TOPICS, most relevant first.\n\
+         - MAIN STORY: if something big happened in the whole country (general or regional \
+           election results, a new government or prime minister, a nationwide strike or \
+           emergency, a blackout), it ALWAYS gets an item in the general section with \
+           importance 5, even though it is politics and even if it fits no other topic \
+           (use `politics`). Say what happened and what it means for residents. This beats DROP.\n\
+         - topics: 1-3 keys from TOPICS, the one that describes the story best FIRST: it becomes \
+           the hashtag. Do not pick a topic for a word in the text: an election is `politics`, \
+           not `calendar`; a weather forecast is not news unless it is an official alert.\n\
+         - Dates: the readers see the digest hours after the articles were written. Never \
+           write \"today\", \"yesterday\", \"this morning\", \"сьогодні\", \"вчора\" or similar. \
+           If the event date is known, give it as a date (\"29 листопада\"); if not, describe the \
+           event without saying when. Do not present an old event as new.\n\
          - importance: 5 = directly and urgently affects the readers' money, documents or \
            housing (a new tax, a deadline, a rule change for Ukrainians, a sharp price rise); \
            4 = noticeable effect; 3 = useful to know; 2 = background; 1 = hardly matters.\n\
@@ -165,7 +198,7 @@ pub fn build_prompt(
            what to do.\n\
          - Write `title` and `summary` in {}. Keep Spanish terms and abbreviations as they \
            are, in Latin letters (IVA, IRPF, IPC, NIE, TIE, SEPE, DGT, cuota, cita previa).\n\n\
-         NEWS (id | source | section | headline | lead):\n",
+         NEWS (id | published | source | section | headline | lead):\n",
         max_items * 2,
         lang.prompt_name()
     ));
@@ -176,7 +209,8 @@ pub fn build_prompt(
             .map(|s| truncate_chars(s, 600))
             .unwrap_or_default();
         p.push_str(&format!(
-            "{i} | {} | {} | {} | {}\n",
+            "{i} | {} | {} | {} | {} | {}\n",
+            a.published.with_timezone(&tz).format("%d.%m %H:%M"),
             a.source,
             a.section.as_deref().unwrap_or("-"),
             a.title,
@@ -194,18 +228,12 @@ impl Gemini {
         Ok(Self { http, cfg, api_key })
     }
 
-    pub async fn select(
-        &self,
-        articles: &[Article],
-        topics: &TopicsConfig,
-        sections: &[SectionConfig],
-        lang: Lang,
-        published: &[String],
-    ) -> Result<Vec<LlmItem>> {
-        let prompt = build_prompt(articles, topics, sections, lang, published);
+    pub async fn select(&self, articles: &[Article], ctx: &PromptCtx<'_>) -> Result<Vec<LlmItem>> {
+        let lang = ctx.lang;
+        let prompt = build_prompt(articles, ctx);
         let mut generation = json!({
             "responseMimeType": "application/json",
-            "responseSchema": response_schema(sections, topics, lang),
+            "responseSchema": response_schema(ctx.sections, ctx.topics, lang),
         });
         if let Some(t) = self.cfg.temperature {
             generation["temperature"] = json!(t);
@@ -287,7 +315,7 @@ pub fn parse_response(raw: &str) -> Result<Vec<LlmItem>> {
 mod tests {
     use super::*;
     use crate::config::TopicConfig;
-    use chrono::Utc;
+    use chrono::TimeZone;
 
     #[test]
     fn parses_structured_answer() {
@@ -319,7 +347,7 @@ mod tests {
             title: "Sube la cuota de autónomos".into(),
             summary: Some("A partir de enero".into()),
             url: "https://x.es".into(),
-            published: Utc::now(),
+            published: Utc.with_ymd_and_hms(2026, 11, 29, 20, 40, 0).unwrap(),
             section: Some("asturias".into()),
         };
         let topics = TopicsConfig {
@@ -337,10 +365,25 @@ mod tests {
             description: "новости Астурии".into(),
             max_items: 3,
         }];
-        let p = build_prompt(&[a.clone(), a], &topics, &sections, Lang::Uk, &[]);
+        let ctx = PromptCtx {
+            topics: &topics,
+            sections: &sections,
+            lang: Lang::Uk,
+            published: &[],
+            tz: chrono_tz::Europe::Madrid,
+            now: Utc.with_ymd_and_hms(2026, 11, 30, 8, 0, 0).unwrap(),
+        };
+        let p = build_prompt(&[a.clone(), a], &ctx);
         assert!(!p.contains("ALREADY PUBLISHED"));
-        let with_memory =
-            build_prompt(&[], &topics, &sections, Lang::Uk, &["Інфляція 4,1%".into()]);
+        assert!(p.starts_with("NOW: 30.11.2026 09:00 (Spain time)"));
+        let memory = ["Інфляція 4,1%".to_string()];
+        let with_memory = build_prompt(
+            &[],
+            &PromptCtx {
+                published: &memory,
+                ..ctx
+            },
+        );
         assert!(with_memory.contains("ALREADY PUBLISHED"));
         assert!(with_memory.contains("\n0 | Інфляція 4,1%\n"));
         assert!(p.contains("- asturias: новости Астурии"));
@@ -348,9 +391,9 @@ mod tests {
         assert!(p.contains("At most 6 items"));
         assert!(p.contains("in Ukrainian"));
         assert!(p.contains(
-            "0 | El Comercio | asturias | Sube la cuota de autónomos | A partir de enero"
+            "0 | 29.11 21:40 | El Comercio | asturias | Sube la cuota de autónomos | A partir de enero"
         ));
-        assert!(p.contains("\n1 | El Comercio"));
+        assert!(p.contains("\n1 | 29.11 21:40 | El Comercio"));
         assert!(p.contains("- sport"));
         let schema = response_schema(&sections, &topics, Lang::Uk);
         let item = &schema["properties"]["items"]["items"]["properties"];

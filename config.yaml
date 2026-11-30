@@ -47,7 +47,9 @@ digest:
   sections:
     - key: spain
       title: "🇪🇸 Іспанія"
-      description: "news for all of Spain: laws, taxes, prices, documents, the national economy"
+      description: "news for all of Spain: the day's main national event first (election results, \
+        a new government, a nationwide strike or emergency), then laws, taxes, prices, documents, \
+        the national economy"
       max_items: 20
     - key: asturias
       title: "⛰️ Астурія"
@@ -71,6 +73,10 @@ digest:
 # first topic's), `description` tells the model what belongs there.
 topics:
   catalog:
+    - key: politics
+      title: "🏛 Політика й влада"
+      tag: політика
+      description: "election results, a new government or prime minister, decisions of the Government and Congress that change life in Spain; not campaigns, polls or party fights"
     - key: documents
       title: "📄 Документи й легалізація"
       tag: документи
@@ -118,13 +124,14 @@ topics:
     - key: calendar
       title: "📅 Свята й графіки"
       tag: свята
-      description: "public holidays (festivos), opening hours, time change, weather alerts that change plans"
+      description: "public holidays (festivos), opening hours of shops and offices, time change, official AEMET weather alerts that change plans; not elections, not routine forecasts"
     - key: good
       title: "✨ Хороші новини"
       tag: хороше
       description: "light and pleasant stories for the bonus section: Christmas lights, fiestas and celebrations, anniversaries, local achievements, kind or curious stories"
   drop:
-    - "Politics with no practical consequences for residents (campaigns, party fights, polls)"
+    - "Political campaigns, polls, party fights and statements (election RESULTS and a new government are not dropped: they are the MAIN STORY)"
+    - "Routine weather forecasts (only official alerts that change plans)"
     - "International politics and the war, unless there are direct consequences for Ukrainians in Spain"
     - "Crime, accidents, incidents"
     - "Sport"
@@ -135,11 +142,18 @@ sources:
     name: Spain Daily
     url: https://spanified.com
 
-  - kind: sitemap
+  # lne.es answers our bot with "406 WAF Forbidden" (sitemap and RSS alike), so
+  # its articles come through Google News search for now (a test: links go
+  # through news.google.com, there is no lead). The direct source, for when
+  # they let us in:
+  # - kind: sitemap
+  #   name: La Nueva España
+  #   url: https://www.lne.es/sitemapNews.xml
+  #   sections: [asturias, oviedo, siero, centro, llanera, economia, gijon, aviles]
+  - kind: rss
     name: La Nueva España
-    url: https://www.lne.es/sitemapNews.xml
-    # first path segment of the article URL; see README for how to find more
-    sections: [asturias, oviedo, siero, centro, llanera, economia, gijon, aviles]
+    urls:
+      - https://news.google.com/rss/search?q=site:lne.es+when:1d&hl=es&gl=ES&ceid=ES:es
 
   - kind: rss
     name: El Comercio
@@ -157,6 +171,7 @@ sources:
   - kind: rss
     name: 20minutos
     urls:
+      - https://www.20minutos.es/rss/nacional/
       - https://www.20minutos.es/rss/economia/
       - https://www.20minutos.es/rss/asturias/
       - https://www.20minutos.es/rss/vivienda/
@@ -165,12 +180,14 @@ sources:
   - kind: rss
     name: El País
     urls:
+      - https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada
       - https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/economia/portada
       - https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/sociedad/portada
 
   - kind: rss
     name: Europa Press
     urls:
+      - https://www.europapress.es/rss/rss.aspx?ch=00066   # nacional
       - https://www.europapress.es/rss/rss.aspx?ch=00136   # economía
       - https://www.europapress.es/rss/rss.aspx?ch=00073   # sociedad
 

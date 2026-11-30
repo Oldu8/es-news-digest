@@ -14,6 +14,16 @@ the last `dedup.story_memory_hours` go along, and stories the model marks as
 already told (or with a near-identical headline) are dropped → HTML message (≤ 4096 chars) → Bot API `sendMessage`. Errors go to
 your private chat with the bot.
 
+The prompt carries the current time and each article's publication time; the
+model must not write "today"/"yesterday", and every item ends with
+`🕒 <date>, <time>` of its earliest article plus up to three source links (one
+per source). A big national event (election results, a new government, a
+nationwide strike) is always the first item, topic `politics`.
+
+La Nueva España blocks our bot (406 WAF), so its articles come through a Google
+News search feed (`site:lne.es`); for such feeds the ` - Publisher` suffix is cut
+from titles and there is no lead.
+
 ## Setup
 
 ```bash

@@ -10,7 +10,7 @@ use tracing::info;
 
 use crate::article::Article;
 use crate::config::{Lang, OpenAiConfig, SectionConfig, TopicsConfig};
-use crate::gemini::{LlmItem, build_prompt, parse_items, system_prompt};
+use crate::gemini::{LlmItem, PromptCtx, build_prompt, parse_items, system_prompt};
 use crate::text::truncate_chars;
 
 pub struct OpenAi {
@@ -60,15 +60,9 @@ impl OpenAi {
         Ok(Self { http, cfg, api_key })
     }
 
-    pub async fn select(
-        &self,
-        articles: &[Article],
-        topics: &TopicsConfig,
-        sections: &[SectionConfig],
-        lang: Lang,
-        published: &[String],
-    ) -> Result<Vec<LlmItem>> {
-        let prompt = build_prompt(articles, topics, sections, lang, published);
+    pub async fn select(&self, articles: &[Article], ctx: &PromptCtx<'_>) -> Result<Vec<LlmItem>> {
+        let (lang, sections, topics) = (ctx.lang, ctx.sections, ctx.topics);
+        let prompt = build_prompt(articles, ctx);
         let mut body = json!({
             "model": self.cfg.model,
             "messages": [

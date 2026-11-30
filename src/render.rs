@@ -31,6 +31,9 @@ pub struct Entry {
     pub title: String,
     pub summary: String,
     pub links: Vec<Link>,
+    /// When the story was first published (local time), shown under the item
+    /// so an old event is not read as today's.
+    pub published: Option<NaiveDateTime>,
 }
 
 /// Escape text for Telegram's HTML parse mode (`&`, `<`, `>`; `"` too, so the
@@ -110,11 +113,27 @@ fn tg_len(html: &str) -> usize {
         .count()
 }
 
-fn render_entry(e: &Entry, summary_max: usize) -> String {
+/// Links shown under one item (all of them are still remembered as sent).
+const MAX_LINKS: usize = 3;
+
+/// "🕒 29 листопада, 21:40" for the line under an item.
+fn published_label(when: NaiveDateTime, lang: Lang) -> String {
+    format!(
+        "🕒 {}, {}",
+        local_date(when.date(), lang),
+        when.format("%H:%M")
+    )
+}
+
+fn render_entry(e: &Entry, summary_max: usize, lang: Lang) -> String {
     let marker = if e.importance >= 5 { "🔴" } else { "▪️" };
+    // One link per source, at most MAX_LINKS: a big story can have ten.
+    let mut names = std::collections::HashSet::new();
     let links = e
         .links
         .iter()
+        .filter(|l| names.insert(l.name.as_str()))
+        .take(MAX_LINKS)
         .map(|l| format!("<a href=\"{}\">{}</a>", escape(&l.url), escape(&l.name)))
         .collect::<Vec<_>>()
         .join(" · ");
@@ -129,9 +148,15 @@ fn render_entry(e: &Entry, summary_max: usize) -> String {
         s.push('\n');
         s.push_str(&escape(&summary));
     }
-    if !links.is_empty() {
+    let footer: Vec<String> = e
+        .published
+        .map(|p| published_label(p, lang))
+        .into_iter()
+        .chain((!links.is_empty()).then_some(links))
+        .collect();
+    if !footer.is_empty() {
         s.push('\n');
-        s.push_str(&links);
+        s.push_str(&footer.join(" · "));
     }
     s
 }
@@ -199,7 +224,7 @@ pub fn render<'a>(entries: &'a [Entry], when: NaiveDateTime, cfg: &DigestConfig)
     for (group, sec) in groups.iter().zip(&cfg.sections) {
         let heading = format!("<b>{}</b>", escape(&sec.title));
         for (j, e) in group.iter().enumerate() {
-            let entry = render_entry(e, cfg.summary_max_chars);
+            let entry = render_entry(e, cfg.summary_max_chars, cfg.language);
             // A section heading never ends a message on its own.
             let block = if j == 0 {
                 format!("{heading}\n\n{entry}")
@@ -261,6 +286,7 @@ mod tests {
                 url: "https://x.es/a?b=1&c=2".into(),
                 original_title: "orig".into(),
             }],
+            published: None,
         }
     }
 
@@ -431,5 +457,44 @@ mod tests {
             tg_len("<b>a &amp; b</b> <a href=\"https://very.long/url\">x</a>"),
             "a & b x".len()
         );
+    }
+
+    #[test]
+    fn shows_publication_time_before_links() {
+        let e = Entry {
+            published: NaiveDate::from_ymd_opt(2026, 11, 29)
+                .unwrap()
+                .and_hms_opt(21, 40, 0),
+            ..entry(3, "Вибори")
+        };
+        let text = one(render(std::slice::from_ref(&e), morning(), &cfg()));
+        assert!(
+            text.contains("Суть новости.\n🕒 29 листопада, 21:40 · <a href="),
+            "{text}"
+        );
+        let ru = render_entry(&e, 600, Lang::Ru);
+        assert!(ru.contains("🕒 29 ноября, 21:40"));
+    }
+
+    #[test]
+    fn shows_one_link_per_source_at_most_three() {
+        let link = |name: &str, url: &str| Link {
+            name: name.into(),
+            url: url.into(),
+            original_title: "o".into(),
+        };
+        let e = Entry {
+            links: vec![
+                link("El País", "https://a/1"),
+                link("El País", "https://a/2"),
+                link("Europa Press", "https://b/1"),
+                link("20minutos", "https://c/1"),
+                link("El Comercio", "https://d/1"),
+            ],
+            ..entry(3, "Вибори")
+        };
+        let html = render_entry(&e, 600, Lang::Uk);
+        assert_eq!(html.matches("<a href").count(), 3);
+        assert!(!html.contains("https://a/2") && !html.contains("https://d/1"));
     }
 }

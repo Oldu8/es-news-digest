@@ -64,7 +64,15 @@ pub fn parse_rss(xml: &str, source: &str) -> SourceResult<Vec<Article>> {
         .items()
         .iter()
         .filter_map(|item| {
-            let title = squash_ws(item.title()?);
+            // Aggregators (Google News) name the publisher in <source> and
+            // append " - Publisher" to every title.
+            let publisher = item.source().and_then(|s| s.title()).map(squash_ws);
+            let mut title = squash_ws(item.title()?);
+            if let Some(p) = &publisher
+                && let Some(t) = title.strip_suffix(&format!(" - {p}"))
+            {
+                title = t.trim().to_string();
+            }
             let url = item
                 .link()
                 .map(str::trim)
@@ -74,8 +82,11 @@ pub fn parse_rss(xml: &str, source: &str) -> SourceResult<Vec<Article>> {
             let published = DateTime::parse_from_rfc2822(item.pub_date()?.trim())
                 .ok()?
                 .with_timezone(&Utc);
+            // An aggregator's description is only the title and the
+            // publisher again: no lead to give the model.
             let summary = item
                 .description()
+                .filter(|_| publisher.is_none())
                 .map(strip_html)
                 .filter(|s| !s.is_empty())
                 .map(|s| truncate_chars(&s, 800));
@@ -85,7 +96,7 @@ pub fn parse_rss(xml: &str, source: &str) -> SourceResult<Vec<Article>> {
                 .categories()
                 .first()
                 .map(|c| squash_ws(c.name()))
-                .or_else(|| section_of(&url));
+                .or_else(|| publisher.is_none().then(|| section_of(&url)).flatten());
             (!title.is_empty()).then(|| Article {
                 source: source.to_string(),
                 title,
@@ -154,5 +165,25 @@ mod tests {
     #[test]
     fn rejects_garbage() {
         assert!(parse_rss("<html>WAF Forbidden</html>", "x").is_err());
+    }
+
+    #[test]
+    fn parses_google_news_and_drops_publisher_suffix() {
+        let xml = r##"<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><link>https://news.google.com</link><description>d</description>
+<item><title>La Bolsa recibe con subidas la victoria de PP - La Nueva España</title>
+<link>https://news.google.com/rss/articles/CBMi123?oc=5</link>
+<pubDate>Mon, 30 Nov 2026 07:47:32 GMT</pubDate>
+<description>&lt;a href="https://news.google.com/rss/articles/CBMi123?oc=5"&gt;La Bolsa recibe con subidas la victoria de PP&lt;/a&gt;&amp;nbsp;&amp;nbsp;&lt;font color="#6f6f6f"&gt;La Nueva España&lt;/font&gt;</description>
+<source url="https://www.lne.es">La Nueva España</source></item>
+</channel></rss>"##;
+        let items = parse_rss(xml, "La Nueva España").unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].title,
+            "La Bolsa recibe con subidas la victoria de PP"
+        );
+        assert_eq!(items[0].summary, None);
+        assert_eq!(items[0].section, None);
+        assert!(items[0].url.starts_with("https://news.google.com/"));
     }
 }

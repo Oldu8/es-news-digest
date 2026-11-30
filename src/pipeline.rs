@@ -9,9 +9,11 @@ use futures::future::join_all;
 use tracing::{debug, info, warn};
 
 use crate::article::Article;
+use chrono_tz::Tz;
+
 use crate::config::{Config, Secrets, TopicsConfig};
 use crate::dedup::{dedup, normalize_url, titles_similar};
-use crate::gemini::{Gemini, LlmItem};
+use crate::gemini::{Gemini, LlmItem, PromptCtx};
 use crate::openai::OpenAi;
 use crate::render::{Entry, Link, render};
 use crate::sources;
@@ -115,7 +117,14 @@ pub fn drop_repeats(items: Vec<LlmItem>, published: &[String], threshold: f64) -
 /// Turn model answers into renderable entries, resolving ids to links and the
 /// first topic to its hashtag. Unknown ids are ignored; items without any
 /// valid id are dropped.
-pub fn to_entries(items: Vec<LlmItem>, articles: &[Article], topics: &TopicsConfig) -> Vec<Entry> {
+/// Turn model items into digest entries. `published` is the earliest
+/// publication time of the item's articles, in the readers' timezone.
+pub fn to_entries(
+    items: Vec<LlmItem>,
+    articles: &[Article],
+    topics: &TopicsConfig,
+    tz: Tz,
+) -> Vec<Entry> {
     items
         .into_iter()
         .filter_map(|it| {
@@ -140,7 +149,15 @@ pub fn to_entries(items: Vec<LlmItem>, articles: &[Article], topics: &TopicsConf
                 .iter()
                 .find_map(|k| topics.catalog.iter().find(|t| &t.key == k))
                 .map(|t| t.tag.clone());
+            let published = it
+                .ids
+                .iter()
+                .filter_map(|&id| articles.get(id))
+                .map(|a| a.published)
+                .min()
+                .map(|p| p.with_timezone(&tz).naive_local());
             Some(Entry {
+                published,
                 section: it.section,
                 tag,
                 topics: it.topics,
@@ -160,15 +177,10 @@ async fn select_items(
     secrets: &Secrets,
     gemini_key: String,
     candidates: &[Article],
-    published: &[String],
+    ctx: &PromptCtx<'_>,
 ) -> Result<Vec<LlmItem>> {
-    let sections = &cfg.digest.sections;
-    let lang = cfg.digest.language;
     let gemini = Gemini::new(cfg.gemini.clone(), gemini_key)?;
-    let gemini_err = match gemini
-        .select(candidates, &cfg.topics, sections, lang, published)
-        .await
-    {
+    let gemini_err = match gemini.select(candidates, ctx).await {
         Ok(items) => return Ok(items),
         Err(e) => e.context("Gemini step failed"),
     };
@@ -178,7 +190,7 @@ async fn select_items(
     warn!("{gemini_err:#}; falling back to OpenAI");
     let openai = OpenAi::new(oc.clone(), key.clone())?;
     openai
-        .select(candidates, &cfg.topics, sections, lang, published)
+        .select(candidates, ctx)
         .await
         .with_context(|| format!("OpenAI fallback failed too ({gemini_err:#})"))
 }
@@ -241,10 +253,18 @@ pub async fn run(cfg: &Config, secrets: &Secrets, dry_run: bool) -> Result<Strin
             published = published.len(),
             "recent headlines for the model"
         );
-        let items = select_items(cfg, secrets, gemini_key, &candidates, &published).await?;
+        let ctx = PromptCtx {
+            topics: &cfg.topics,
+            sections: &cfg.digest.sections,
+            lang: cfg.digest.language,
+            published: &published,
+            tz,
+            now,
+        };
+        let items = select_items(cfg, secrets, gemini_key, &candidates, &ctx).await?;
         info!(items = items.len(), "model selected");
         let items = drop_repeats(items, &published, cfg.dedup.title_similarity);
-        to_entries(items, &candidates, &cfg.topics)
+        to_entries(items, &candidates, &cfg.topics, tz)
     };
 
     let rendered = render(&entries, now.with_timezone(&tz).naive_local(), &cfg.digest);
@@ -381,7 +401,7 @@ mod tests {
             }],
             drop: vec![],
         };
-        let entries = to_entries(items, &arts, &topics);
+        let entries = to_entries(items, &arts, &topics, chrono_tz::Europe::Madrid);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].tag.as_deref(), Some("податки"));
         let urls: Vec<_> = entries[0].links.iter().map(|l| l.url.as_str()).collect();
