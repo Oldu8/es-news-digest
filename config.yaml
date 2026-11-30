@@ -142,27 +142,28 @@ sources:
     name: Spain Daily
     url: https://spanified.com
 
-  # lne.es answers our bot with "406 WAF Forbidden" (sitemap and RSS alike), so
-  # its articles come through Google News search for now (a test: links go
-  # through news.google.com, there is no lead). The direct source, for when
-  # they let us in:
-  # - kind: sitemap
-  #   name: La Nueva España
-  #   url: https://www.lne.es/sitemapNews.xml
-  #   sections: [asturias, oviedo, siero, centro, llanera, economia, gijon, aviles]
-  - kind: rss
+  # Every source reads the publisher directly; `fallback_site` is used only
+  # when the direct source fails or brings nothing: then the same site is read
+  # through a Google News search (links via news.google.com, no lead).
+  # lne.es answers our bot with "406 WAF Forbidden" since 2026-11-21, so for
+  # now La Nueva España always comes through the fallback.
+  - kind: sitemap
     name: La Nueva España
-    urls:
-      - https://news.google.com/rss/search?q=site:lne.es+when:1d&hl=es&gl=ES&ceid=ES:es
+    url: https://www.lne.es/sitemapNews.xml
+    # first path segment of the article URL; see README for how to find more
+    sections: [asturias, oviedo, siero, centro, llanera, economia, gijon, aviles]
+    fallback_site: lne.es
 
   - kind: rss
     name: El Comercio
+    fallback_site: elcomercio.es
     urls:
       - https://www.elcomercio.es/rss/2.0/?section=asturias
       - https://www.elcomercio.es/rss/2.0/?section=ultima-hora
 
   - kind: rss
     name: elDiario.es
+    fallback_site: eldiario.es
     urls:
       - https://www.eldiario.es/rss/economia/
       - https://www.eldiario.es/rss/asturias/
@@ -170,6 +171,7 @@ sources:
 
   - kind: rss
     name: 20minutos
+    fallback_site: 20minutos.es
     urls:
       - https://www.20minutos.es/rss/nacional/
       - https://www.20minutos.es/rss/economia/
@@ -179,6 +181,7 @@ sources:
 
   - kind: rss
     name: El País
+    fallback_site: elpais.com
     urls:
       - https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/espana/portada
       - https://feeds.elpais.com/mrss-s/pages/ep/site/elpais.com/section/economia/portada
@@ -186,6 +189,7 @@ sources:
 
   - kind: rss
     name: Europa Press
+    fallback_site: europapress.es
     urls:
       - https://www.europapress.es/rss/rss.aspx?ch=00066   # nacional
       - https://www.europapress.es/rss/rss.aspx?ch=00136   # economía

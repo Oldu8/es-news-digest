@@ -213,11 +213,25 @@ pub struct TopicConfig {
 /// One entry under `sources:`. `kind` picks the parser.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+///
+/// Every kind takes an optional `fallback_site` (e.g. `lne.es`): when the
+/// direct source fails or brings nothing (a WAF, a dead feed), the same
+/// publisher is read through a Google News search for `site:<fallback_site>`.
 pub enum SourceConfig {
     /// Spanified "Spain Daily": home page → today's /archive/YYYY-MM-DD issue.
-    Spanified { name: String, url: String },
+    Spanified {
+        name: String,
+        url: String,
+        #[serde(default)]
+        fallback_site: Option<String>,
+    },
     /// One or more RSS 2.0 feeds.
-    Rss { name: String, urls: Vec<String> },
+    Rss {
+        name: String,
+        urls: Vec<String>,
+        #[serde(default)]
+        fallback_site: Option<String>,
+    },
     /// Google News sitemap; only URLs whose first path segment is in `sections`
     /// are kept (empty list = keep everything).
     Sitemap {
@@ -225,7 +239,27 @@ pub enum SourceConfig {
         url: String,
         #[serde(default)]
         sections: Vec<String>,
+        #[serde(default)]
+        fallback_site: Option<String>,
     },
+}
+
+impl SourceConfig {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Spanified { name, .. } | Self::Rss { name, .. } | Self::Sitemap { name, .. } => {
+                name
+            }
+        }
+    }
+
+    pub fn fallback_site(&self) -> Option<&str> {
+        match self {
+            Self::Spanified { fallback_site, .. }
+            | Self::Rss { fallback_site, .. }
+            | Self::Sitemap { fallback_site, .. } => fallback_site.as_deref(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

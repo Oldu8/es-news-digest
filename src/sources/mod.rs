@@ -9,6 +9,7 @@ mod spanified;
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use thiserror::Error;
+use tracing::warn;
 
 pub use rss_feed::{RssSource, parse_rss};
 pub use sitemap::{SitemapSource, parse_sitemap};
@@ -54,12 +55,12 @@ pub trait Source: Send + Sync {
 pub fn from_config(cfgs: &[SourceConfig]) -> Vec<Box<dyn Source>> {
     cfgs.iter()
         .map(|c| -> Box<dyn Source> {
-            match c {
-                SourceConfig::Spanified { name, url } => Box::new(SpanifiedSource {
+            let direct: Box<dyn Source> = match c {
+                SourceConfig::Spanified { name, url, .. } => Box::new(SpanifiedSource {
                     name: name.clone(),
                     url: url.clone(),
                 }),
-                SourceConfig::Rss { name, urls } => Box::new(RssSource {
+                SourceConfig::Rss { name, urls, .. } => Box::new(RssSource {
                     name: name.clone(),
                     urls: urls.clone(),
                 }),
@@ -67,14 +68,59 @@ pub fn from_config(cfgs: &[SourceConfig]) -> Vec<Box<dyn Source>> {
                     name,
                     url,
                     sections,
+                    ..
                 } => Box::new(SitemapSource {
                     name: name.clone(),
                     url: url.clone(),
                     sections: sections.clone(),
                 }),
+            };
+            match c.fallback_site() {
+                Some(site) => Box::new(WithFallback {
+                    direct,
+                    backup: Box::new(RssSource {
+                        name: c.name().to_string(),
+                        urls: vec![google_news_url(site)],
+                    }),
+                }),
+                None => direct,
             }
         })
         .collect()
+}
+
+/// Google News search feed for the last day of one site, in Spanish.
+pub fn google_news_url(site: &str) -> String {
+    format!("https://news.google.com/rss/search?q=site:{site}+when:1d&hl=es&gl=ES&ceid=ES:es")
+}
+
+/// A direct source with a backup: the backup is read only when the direct
+/// source fails or brings no articles.
+struct WithFallback {
+    direct: Box<dyn Source>,
+    backup: Box<dyn Source>,
+}
+
+impl Source for WithFallback {
+    fn name(&self) -> &str {
+        self.direct.name()
+    }
+
+    fn fetch<'a>(
+        &'a self,
+        http: &'a reqwest::Client,
+        since: DateTime<Utc>,
+    ) -> BoxFuture<'a, SourceResult<Vec<Article>>> {
+        Box::pin(async move {
+            let why = match self.direct.fetch(http, since).await {
+                Ok(items) if !items.is_empty() => return Ok(items),
+                Ok(_) => "no articles".to_string(),
+                Err(e) => e.to_string(),
+            };
+            warn!(source = %self.name(), reason = %why, "direct source unusable, using Google News");
+            self.backup.fetch(http, since).await
+        })
+    }
 }
 
 /// GET a URL and return the body as text, mapping errors to [`SourceError`].
@@ -136,8 +182,63 @@ pub fn url_date(url: &str) -> Option<chrono::NaiveDate> {
 
 #[cfg(test)]
 mod tests {
-    use super::url_date;
+    use super::*;
     use chrono::NaiveDate;
+
+    /// A source that answers without the network.
+    struct Fake(&'static str, Option<usize>);
+
+    impl Source for Fake {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn fetch<'a>(
+            &'a self,
+            _: &'a reqwest::Client,
+            _: DateTime<Utc>,
+        ) -> BoxFuture<'a, SourceResult<Vec<Article>>> {
+            let res = match self.1 {
+                None => Err(SourceError::Status {
+                    url: "https://x".into(),
+                    status: 406,
+                }),
+                Some(n) => Ok((0..n)
+                    .map(|i| Article {
+                        source: self.0.into(),
+                        title: format!("{} {i}", self.0),
+                        summary: None,
+                        url: format!("https://{}/{i}", self.0),
+                        published: Utc::now(),
+                        section: None,
+                    })
+                    .collect()),
+            };
+            Box::pin(async move { res })
+        }
+    }
+
+    async fn run(direct: Option<usize>) -> Vec<Article> {
+        let s = WithFallback {
+            direct: Box::new(Fake("direct", direct)),
+            backup: Box::new(Fake("backup", Some(1))),
+        };
+        s.fetch(&reqwest::Client::new(), Utc::now()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn backup_only_when_direct_fails_or_is_empty() {
+        assert_eq!(run(Some(2)).await.len(), 2);
+        assert_eq!(run(None).await[0].source, "backup");
+        assert_eq!(run(Some(0)).await[0].source, "backup");
+    }
+
+    #[test]
+    fn google_news_url_for_site() {
+        assert_eq!(
+            google_news_url("lne.es"),
+            "https://news.google.com/rss/search?q=site:lne.es+when:1d&hl=es&gl=ES&ceid=ES:es"
+        );
+    }
 
     fn d(y: i32, m: u32, day: u32) -> Option<NaiveDate> {
         NaiveDate::from_ymd_opt(y, m, day)

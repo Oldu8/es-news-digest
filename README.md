@@ -20,9 +20,13 @@ model must not write "today"/"yesterday", and every item ends with
 per source). A big national event (election results, a new government, a
 nationwide strike) is always the first item, topic `politics`.
 
-La Nueva España blocks our bot (406 WAF), so its articles come through a Google
-News search feed (`site:lne.es`); for such feeds the ` - Publisher` suffix is cut
-from titles and there is no lead.
+Sources are read directly from the publisher (RSS or sitemap). A source with
+`fallback_site: lne.es` switches to a Google News search feed for that site
+when the direct read fails or brings nothing (a WAF, a dead feed): the run logs
+"direct source unusable, using Google News". For such feeds the ` - Publisher`
+suffix is cut from titles, there is no lead and links go through
+news.google.com. La Nueva España blocks our bot (406 WAF), so it comes through
+the fallback every run for now.
 
 ## Setup
 
@@ -73,7 +77,7 @@ each run):
   `good`); its description in `digest.sections` tells the model the rules.
 - `sources` — `kind: rss` (list of `urls`), `kind: sitemap` (`url` +
   `sections`, the first path segment of article URLs, e.g. `oviedo`),
-  `kind: spanified`. Order matters: on duplicates the earlier source wins.
+  `kind: spanified`; any of them takes `fallback_site` (see above). Order matters: on duplicates the earlier source wins.
 - `digest.sections` — blocks of the message (now Испания and Астурия): `key`,
   heading, a `description` that tells Gemini what belongs there, `max_items`
   (a safety cap). The length is dynamic: every item with importance >=
