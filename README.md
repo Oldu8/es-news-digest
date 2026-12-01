@@ -71,10 +71,15 @@ each run):
   month names and Ранок/Вечір in the title.
 - `topics.catalog` — the topics we cover: `key` (stable id; the bot will use it
   for personal topic choice), `title` shown to readers, `description` for the
-  model, `tag` the hashtag shown before each headline. Each story gets 1–3
-  keys. `topics.drop` — what to throw away.
+  model, `tag` the hashtag and `emoji` the marker shown before each headline
+  (from the story's main topic). Each story gets 1–3 keys. `topics.drop` — what
+  to throw away. Every story must also pass the interest test: the model names
+  what concretely changes for the reader (`reader_effect`); without that it is
+  not shown, except the main story and the bonus.
 - The `bonus` section closes the digest with 1–2 pleasant stories (topic
   `good`); its description in `digest.sections` tells the model the rules.
+  `light: true` exempts it from the interest test, `topic: good` moves every
+  `good` story there.
 - `sources` — `kind: rss` (list of `urls`), `kind: sitemap` (`url` +
   `sections`, the first path segment of article URLs, e.g. `oviedo`),
   `kind: spanified`; any of them takes `fallback_site` (see above). Order matters: on duplicates the earlier source wins.

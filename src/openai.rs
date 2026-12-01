@@ -10,7 +10,9 @@ use tracing::info;
 
 use crate::article::Article;
 use crate::config::{Lang, OpenAiConfig, SectionConfig, TopicsConfig};
-use crate::gemini::{LlmItem, PromptCtx, build_prompt, parse_items, system_prompt};
+use crate::gemini::{
+    LlmItem, PromptCtx, READER_EFFECT_DOC, build_prompt, parse_items, system_prompt,
+};
 use crate::text::truncate_chars;
 
 pub struct OpenAi {
@@ -34,15 +36,16 @@ pub fn response_schema(sections: &[SectionConfig], topics: &TopicsConfig, lang: 
                 "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["ids", "section", "topics", "importance", "title", "summary", "repeat_of"],
+                    "required": ["ids", "section", "topics", "reader_effect", "importance", "title", "summary", "repeat_of"],
                     "properties": {
                         "ids": {"type": "array", "items": {"type": "integer"},
                                 "description": "ids of all input articles about this story"},
                         "section": {"type": "string", "enum": keys, "description": "digest section"},
                         "topics": {"type": "array", "items": {"type": "string", "enum": topic_keys},
                                    "description": "1-3 topic keys, most relevant first"},
+                        "reader_effect": {"type": "string", "description": READER_EFFECT_DOC},
                         "importance": {"type": "integer", "description": "1..5"},
-                        "title": {"type": "string", "description": format!("headline in {lang}, up to 90 characters")},
+                        "title": {"type": "string", "description": format!("headline in {lang}, up to 90 characters, clear without the summary")},
                         "summary": {"type": "string", "description": format!("the gist in 2-4 sentences in {lang}, up to 500 characters")},
                         "repeat_of": {"type": "integer", "description": "number in ALREADY PUBLISHED if this story was already published with nothing new, else -1"}
                     }
@@ -173,12 +176,15 @@ mod tests {
             title: "Испания".into(),
             description: String::new(),
             max_items: 5,
+            light: false,
+            topic: None,
         }];
         let topics = TopicsConfig {
             catalog: vec![crate::config::TopicConfig {
                 key: "housing".into(),
                 title: "Житло".into(),
                 tag: "житло".into(),
+                emoji: "💰".into(),
                 description: String::new(),
             }],
             drop: vec![],

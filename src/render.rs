@@ -27,6 +27,8 @@ pub struct Entry {
     pub topics: Vec<String>,
     /// Hashtag (without `#`) of the main topic, shown before the headline.
     pub tag: Option<String>,
+    /// Emoji of the main topic, the marker before the headline.
+    pub emoji: Option<String>,
     pub importance: u8,
     pub title: String,
     pub summary: String,
@@ -126,7 +128,7 @@ fn published_label(when: NaiveDateTime, lang: Lang) -> String {
 }
 
 fn render_entry(e: &Entry, summary_max: usize, lang: Lang) -> String {
-    let marker = if e.importance >= 5 { "🔴" } else { "▪️" };
+    let marker = e.emoji.as_deref().unwrap_or("▪️");
     // One link per source, at most MAX_LINKS: a big story can have ten.
     let mut names = std::collections::HashSet::new();
     let links = e
@@ -144,9 +146,12 @@ fn render_entry(e: &Entry, summary_max: usize, lang: Lang) -> String {
         .map(|t| format!("#{} ", escape(t)))
         .unwrap_or_default();
     let mut s = format!("{marker} {tag}<b>{}</b>", escape(e.title.trim()));
+    // Collapsed under the headline: the reader scans headlines and expands
+    // only what interests them.
     if !summary.is_empty() {
-        s.push('\n');
+        s.push_str("\n<blockquote expandable>");
         s.push_str(&escape(&summary));
+        s.push_str("</blockquote>");
     }
     let footer: Vec<String> = e
         .published
@@ -259,6 +264,8 @@ mod tests {
             title: title.into(),
             description: String::new(),
             max_items,
+            light: false,
+            topic: None,
         }
     }
 
@@ -278,6 +285,7 @@ mod tests {
             section: "spain".into(),
             topics: vec!["prices".into()],
             tag: None,
+            emoji: None,
             importance,
             title: title.into(),
             summary: "Суть новости.".into(),
@@ -311,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn renders_sorted_with_red_marker_first() {
+    fn renders_sorted_by_importance() {
         let text = one(render(
             &[
                 entry(3, "Третья"),
@@ -323,9 +331,9 @@ mod tests {
             &cfg(),
         ));
         let expected = "<b>Ранок: головне за 21 листопада</b>\n\n<b>Іспанія</b>\n\n\
-            🔴 <b>IVA &lt;важно&gt;</b>\nСуть новости.\n<a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a>\n\n\
-            ▪️ <b>Четвёртая</b>\nСуть новости.\n<a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a>\n\n\
-            ▪️ <b>Третья</b>\nСуть новости.\n<a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a>";
+            ▪️ <b>IVA &lt;важно&gt;</b>\n<blockquote expandable>Суть новости.</blockquote>\n<a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a>\n\n\
+            ▪️ <b>Четвёртая</b>\n<blockquote expandable>Суть новости.</blockquote>\n<a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a>\n\n\
+            ▪️ <b>Третья</b>\n<blockquote expandable>Суть новости.</blockquote>\n<a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a>";
         assert_eq!(text, expected);
     }
 
@@ -388,11 +396,12 @@ mod tests {
     }
 
     #[test]
-    fn hashtag_before_title() {
+    fn topic_emoji_and_hashtag_before_title() {
         let mut e = entry(5, "Світло дешевшає");
         e.tag = Some("ціни".into());
+        e.emoji = Some("💶".into());
         let text = one(render(&[e], morning(), &cfg()));
-        assert!(text.contains("\n\n🔴 #ціни <b>Світло дешевшає</b>\n"));
+        assert!(text.contains("\n\n💶 #ціни <b>Світло дешевшає</b>\n"));
     }
 
     #[test]
@@ -469,7 +478,7 @@ mod tests {
         };
         let text = one(render(std::slice::from_ref(&e), morning(), &cfg()));
         assert!(
-            text.contains("Суть новости.\n🕒 29 листопада, 21:40 · <a href="),
+            text.contains("Суть новости.</blockquote>\n🕒 29 листопада, 21:40 · <a href="),
             "{text}"
         );
         let ru = render_entry(&e, 600, Lang::Ru);

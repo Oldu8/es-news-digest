@@ -25,6 +25,11 @@ pub struct LlmItem {
     pub section: String,
     /// Keys from `topics.catalog`, most relevant first.
     pub topics: Vec<String>,
+    /// What concretely changes for a reader (in English, not shown): what
+    /// they pay, get, must do, can attend or must avoid. Empty when nothing:
+    /// such items are dropped in code (see `pipeline::drop_uninteresting`).
+    #[serde(default)]
+    pub reader_effect: String,
     /// 1 (marginal) … 5 (must know today).
     pub importance: u8,
     /// Headline in the digest language.
@@ -88,6 +93,11 @@ pub fn system_prompt(lang: Lang) -> String {
     )
 }
 
+/// Schema description of `reader_effect`, shared with the OpenAI schema.
+pub const READER_EFFECT_DOC: &str = "in English, one short sentence: what concretely changes for a \
+    reader living in Spain (Asturias): what they will pay or get, what they must do and by when, \
+    what they can attend, use or must avoid. Empty string if nothing changes for them";
+
 /// JSON schema for `generationConfig.responseSchema` (OpenAPI subset).
 /// `section` and `topics` are enums of the configured keys, so the model
 /// cannot invent one.
@@ -110,13 +120,14 @@ pub fn response_schema(sections: &[SectionConfig], topics: &TopicsConfig, lang: 
                         "topics": {"type": "ARRAY",
                                    "items": {"type": "STRING", "format": "enum", "enum": topic_keys},
                                    "description": "1-3 topic keys, most relevant first"},
+                        "reader_effect": {"type": "STRING", "description": READER_EFFECT_DOC},
                         "importance": {"type": "INTEGER", "minimum": 1, "maximum": 5},
-                        "title": {"type": "STRING", "description": format!("headline in {lang}, up to 90 characters")},
+                        "title": {"type": "STRING", "description": format!("headline in {lang}, up to 90 characters, clear without the summary")},
                         "summary": {"type": "STRING", "description": format!("the gist in 2-4 sentences in {lang}, up to 500 characters")},
                         "repeat_of": {"type": "INTEGER", "description": "number in ALREADY PUBLISHED if this story was already published with nothing new, else -1"}
                     },
-                    "required": ["ids", "section", "topics", "importance", "title", "summary", "repeat_of"],
-                    "propertyOrdering": ["ids", "repeat_of", "section", "topics", "importance", "title", "summary"]
+                    "required": ["ids", "section", "topics", "reader_effect", "importance", "title", "summary", "repeat_of"],
+                    "propertyOrdering": ["ids", "repeat_of", "reader_effect", "section", "topics", "importance", "title", "summary"]
                 }
             }
         },
@@ -177,13 +188,31 @@ pub fn build_prompt(articles: &[Article], ctx: &PromptCtx) -> String {
            emergency, a blackout), it ALWAYS gets an item in the general section with \
            importance 5, even though it is politics and even if it fits no other topic \
            (use `politics`). Say what happened and what it means for residents. This beats DROP.\n\
+         - INTEREST TEST, for every story before anything else: fill `reader_effect` with what \
+           concretely changes for a reader: money they pay or get (a tax, a price, a benefit, a \
+           fine), something they must do and by when (a deadline, a new procedure, a document), \
+           a service they use (a school, a clinic, a bus line, a road, a shop schedule), an event \
+           they can attend, or a risk to avoid. If you cannot name such an effect, leave \
+           `reader_effect` empty: the story is not shown. Typically NOT interesting: court cases \
+           and money between the State and companies, budgets and contracts of institutions, \
+           plans and studies years away, company results, agriculture and livestock rules, \
+           statements and reactions, statistics without a change for people, news that \
+           concerns only a narrow group (a rare disease, one profession, one company's staff). \
+           Exceptions with an \
+           empty `reader_effect` are only the MAIN STORY and the light section.\n\
          - topics: 1-3 keys from TOPICS, the one that describes the story best FIRST: it becomes \
-           the hashtag. Do not pick a topic for a word in the text: an election is `politics`, \
-           not `calendar`; a weather forecast is not news unless it is an official alert.\n\
+           the hashtag, so it must match what the story is ABOUT, not a word or a date in it \
+           (an election is `politics`, not `calendar`; bird flu restrictions are not `calendar`; \
+           a weather forecast is not news unless it is an official alert). If no topic really \
+           fits, drop the story instead of picking the closest one.\n\
          - Dates: the readers see the digest hours after the articles were written. Never \
            write \"today\", \"yesterday\", \"this morning\", \"сьогодні\", \"вчора\" or similar. \
            If the event date is known, give it as a date (\"29 листопада\"); if not, describe the \
            event without saying when. Do not present an old event as new.\n\
+         - title: must make sense on its own, without the summary: name the concrete thing \
+           (\"В Авілесі ставлять різдвяну ялинку, у Villaviciosa вмикають ілюмінацію\", not \
+           \"Авілес готується до різдвяного старту\"). No vague words like \"старт\", \
+           \"зміни\", \"нові правила\" without saying which.\n\
          - importance: 5 = directly and urgently affects the readers' money, documents or \
            housing (a new tax, a deadline, a rule change for Ukrainians, a sharp price rise); \
            4 = noticeable effect; 3 = useful to know; 2 = background; 1 = hardly matters.\n\
@@ -355,6 +384,7 @@ mod tests {
                 key: "taxes".into(),
                 title: "Податки".into(),
                 tag: "податки".into(),
+                emoji: "💰".into(),
                 description: "autónomos and taxes".into(),
             }],
             drop: vec!["sport".into()],
@@ -364,6 +394,8 @@ mod tests {
             title: "Астурия".into(),
             description: "новости Астурии".into(),
             max_items: 3,
+            light: false,
+            topic: None,
         }];
         let ctx = PromptCtx {
             topics: &topics,

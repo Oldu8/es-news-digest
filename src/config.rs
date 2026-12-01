@@ -160,6 +160,14 @@ pub struct SectionConfig {
     /// For the model: which stories belong here.
     pub description: String,
     pub max_items: usize,
+    /// Light section (the bonus): its stories need not pass the interest test
+    /// (a concrete effect on the reader).
+    #[serde(default)]
+    pub light: bool,
+    /// Topic key whose stories always go here (the bonus takes `good`),
+    /// whatever section the model picked.
+    #[serde(default)]
+    pub topic: Option<String>,
 }
 
 impl DigestConfig {
@@ -206,8 +214,16 @@ pub struct TopicConfig {
     /// Telegram hashtag without `#`, shown before each headline, e.g. `житло`.
     /// Letters, digits and `_` only (anything else ends a Telegram hashtag).
     pub tag: String,
+    /// Marker before each headline of this topic (the first topic's), e.g.
+    /// "💰" for taxes.
+    #[serde(default = "default_topic_emoji")]
+    pub emoji: String,
     /// For the model: what belongs to this topic.
     pub description: String,
+}
+
+fn default_topic_emoji() -> String {
+    "▪️".into()
 }
 
 /// One entry under `sources:`. `kind` picks the parser.

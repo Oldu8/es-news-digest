@@ -11,7 +11,7 @@ use tracing::{debug, info, warn};
 use crate::article::Article;
 use chrono_tz::Tz;
 
-use crate::config::{Config, Secrets, TopicsConfig};
+use crate::config::{Config, Secrets, SectionConfig, TopicsConfig};
 use crate::dedup::{dedup, normalize_url, titles_similar};
 use crate::gemini::{Gemini, LlmItem, PromptCtx};
 use crate::openai::OpenAi;
@@ -114,15 +114,44 @@ pub fn drop_repeats(items: Vec<LlmItem>, published: &[String], threshold: f64) -
         .collect()
 }
 
+/// Drop stories that fail the interest test: the model could not name a
+/// concrete effect on the reader (`reader_effect` empty). The main story
+/// (importance 5) and light sections (the bonus) are exempt.
+pub fn drop_uninteresting(items: Vec<LlmItem>, sections: &[SectionConfig]) -> Vec<LlmItem> {
+    let light: HashSet<&str> = sections
+        .iter()
+        .filter(|s| s.light)
+        .map(|s| s.key.as_str())
+        .collect();
+    items
+        .into_iter()
+        .filter(|it| {
+            let effect = it
+                .reader_effect
+                .trim()
+                .trim_matches(|c: char| c == '-' || c == '.');
+            let none = effect.is_empty() || effect.eq_ignore_ascii_case("none");
+            if none && it.importance < 5 && !light.contains(it.section.as_str()) {
+                info!(title = %it.title, "no effect on the reader, skipping");
+                false
+            } else {
+                debug!(title = %it.title, effect, "reader effect");
+                true
+            }
+        })
+        .collect()
+}
+
 /// Turn model answers into renderable entries, resolving ids to links and the
-/// first topic to its hashtag. Unknown ids are ignored; items without any
-/// valid id are dropped.
+/// first topic to its hashtag and emoji. Unknown ids are ignored; items
+/// without any valid id are dropped.
 /// Turn model items into digest entries. `published` is the earliest
 /// publication time of the item's articles, in the readers' timezone.
 pub fn to_entries(
     items: Vec<LlmItem>,
     articles: &[Article],
     topics: &TopicsConfig,
+    sections: &[SectionConfig],
     tz: Tz,
 ) -> Vec<Entry> {
     items
@@ -144,11 +173,12 @@ pub fn to_entries(
                 warn!(title = %it.title, ids = ?it.ids, "model returned unknown ids, dropping item");
                 return None;
             }
-            let tag = it
+            let main_topic = it
                 .topics
                 .iter()
-                .find_map(|k| topics.catalog.iter().find(|t| &t.key == k))
-                .map(|t| t.tag.clone());
+                .find_map(|k| topics.catalog.iter().find(|t| &t.key == k));
+            let tag = main_topic.map(|t| t.tag.clone());
+            let emoji = main_topic.map(|t| t.emoji.clone());
             let published = it
                 .ids
                 .iter()
@@ -156,10 +186,18 @@ pub fn to_entries(
                 .map(|a| a.published)
                 .min()
                 .map(|p| p.with_timezone(&tz).naive_local());
+            // A section bound to a topic (the bonus, `good`) takes every
+            // story whose main topic it is: the model sometimes files them
+            // under the region.
+            let section = sections
+                .iter()
+                .find(|s| s.topic.is_some() && s.topic == it.topics.first().cloned())
+                .map_or(it.section, |s| s.key.clone());
             Some(Entry {
                 published,
-                section: it.section,
+                section,
                 tag,
+                emoji,
                 topics: it.topics,
                 importance: it.importance,
                 title: it.title,
@@ -264,7 +302,8 @@ pub async fn run(cfg: &Config, secrets: &Secrets, dry_run: bool) -> Result<Strin
         let items = select_items(cfg, secrets, gemini_key, &candidates, &ctx).await?;
         info!(items = items.len(), "model selected");
         let items = drop_repeats(items, &published, cfg.dedup.title_similarity);
-        to_entries(items, &candidates, &cfg.topics, tz)
+        let items = drop_uninteresting(items, &cfg.digest.sections);
+        to_entries(items, &candidates, &cfg.topics, &cfg.digest.sections, tz)
     };
 
     let rendered = render(&entries, now.with_timezone(&tz).naive_local(), &cfg.digest);
@@ -344,6 +383,7 @@ mod tests {
             importance: 3,
             title: title.into(),
             summary: String::new(),
+            reader_effect: "pays less".into(),
             repeat_of,
         }
     }
@@ -368,6 +408,81 @@ mod tests {
     }
 
     #[test]
+    fn stories_without_reader_effect_are_dropped() {
+        let sections = [
+            SectionConfig {
+                key: "spain".into(),
+                title: String::new(),
+                description: String::new(),
+                max_items: 9,
+                light: false,
+                topic: None,
+            },
+            SectionConfig {
+                key: "bonus".into(),
+                title: String::new(),
+                description: String::new(),
+                max_items: 2,
+                light: true,
+                topic: Some("good".into()),
+            },
+        ];
+        let mut castor = item("Castor: 273 млн євро Enagás", -1);
+        castor.reader_effect = String::new();
+        let mut vague = item("Щось про статистику", -1);
+        vague.reader_effect = " - ".into();
+        let mut main = item("Новий уряд", -1);
+        main.reader_effect = String::new();
+        main.importance = 5;
+        let mut tree = item("Ялинка в Авілесі", -1);
+        tree.reader_effect = String::new();
+        tree.section = "bonus".into();
+        let iva = item("IVA 10% на туристичну оренду", -1);
+        let kept: Vec<String> = drop_uninteresting(vec![castor, vague, main, tree, iva], &sections)
+            .into_iter()
+            .map(|i| i.title)
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "Новий уряд",
+                "Ялинка в Авілесі",
+                "IVA 10% на туристичну оренду"
+            ]
+        );
+    }
+
+    #[test]
+    fn good_stories_go_to_the_bonus_section() {
+        let bonus = SectionConfig {
+            key: "bonus".into(),
+            title: String::new(),
+            description: String::new(),
+            max_items: 2,
+            light: true,
+            topic: Some("good".into()),
+        };
+        let mut tree = item("Ялинка", -1);
+        tree.section = "asturias".into();
+        tree.topics = vec!["good".into()];
+        let mut iva = item("IVA", -1);
+        iva.topics = vec!["taxes".into(), "good".into()];
+        let topics = TopicsConfig {
+            catalog: vec![],
+            drop: vec![],
+        };
+        let e = to_entries(
+            vec![tree, iva],
+            &[art(0)],
+            &topics,
+            &[bonus],
+            chrono_tz::Europe::Madrid,
+        );
+        assert_eq!(e[0].section, "bonus");
+        assert_eq!(e[1].section, "spain");
+    }
+
+    #[test]
     fn ids_resolve_to_unique_links() {
         let mut dup = art(0);
         dup.url = "https://www.x.es/0/?utm_source=a".into();
@@ -380,6 +495,7 @@ mod tests {
                 importance: 4,
                 title: "Т".into(),
                 summary: "С".into(),
+                reader_effect: "x".into(),
                 repeat_of: -1,
             },
             LlmItem {
@@ -389,6 +505,7 @@ mod tests {
                 importance: 5,
                 title: "Привид".into(),
                 summary: "".into(),
+                reader_effect: "x".into(),
                 repeat_of: -1,
             },
         ];
@@ -397,13 +514,15 @@ mod tests {
                 key: "taxes".into(),
                 title: "Податки".into(),
                 tag: "податки".into(),
+                emoji: "💰".into(),
                 description: String::new(),
             }],
             drop: vec![],
         };
-        let entries = to_entries(items, &arts, &topics, chrono_tz::Europe::Madrid);
+        let entries = to_entries(items, &arts, &topics, &[], chrono_tz::Europe::Madrid);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].tag.as_deref(), Some("податки"));
+        assert_eq!(entries[0].emoji.as_deref(), Some("💰"));
         let urls: Vec<_> = entries[0].links.iter().map(|l| l.url.as_str()).collect();
         assert_eq!(urls, ["https://x.es/0", "https://x.es/1"]);
     }
