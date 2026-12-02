@@ -116,18 +116,25 @@ fn tg_len(html: &str) -> usize {
 }
 
 /// Links shown under one item (all of them are still remembered as sent).
-const MAX_LINKS: usize = 3;
+const MAX_LINKS: usize = 2;
 
-/// "🕒 29 листопада, 21:40" for the line under an item.
-fn published_label(when: NaiveDateTime, lang: Lang) -> String {
-    format!(
-        "🕒 {}, {}",
-        local_date(when.date(), lang),
-        when.format("%H:%M")
-    )
+/// Publication time for the line under an item: "21:40" on the digest's
+/// day, "29 листопада, 21:40" before it.
+fn published_label(when: NaiveDateTime, today: NaiveDate, lang: Lang) -> String {
+    if when.date() == today {
+        when.format("%H:%M").to_string()
+    } else {
+        format!(
+            "{}, {}",
+            local_date(when.date(), lang),
+            when.format("%H:%M")
+        )
+    }
 }
 
-fn render_entry(e: &Entry, summary_max: usize, lang: Lang) -> String {
+/// One item: emoji and bold headline, the summary collapsed under it, and a
+/// quiet italic line with the hashtag, time and sources.
+fn render_entry(e: &Entry, summary_max: usize, today: NaiveDate, lang: Lang) -> String {
     let marker = e.emoji.as_deref().unwrap_or("▪️");
     // One link per source, at most MAX_LINKS: a big story can have ten.
     let mut names = std::collections::HashSet::new();
@@ -140,12 +147,7 @@ fn render_entry(e: &Entry, summary_max: usize, lang: Lang) -> String {
         .collect::<Vec<_>>()
         .join(" · ");
     let summary = crate::text::truncate_chars(e.summary.trim(), summary_max);
-    let tag = e
-        .tag
-        .as_deref()
-        .map(|t| format!("#{} ", escape(t)))
-        .unwrap_or_default();
-    let mut s = format!("{marker} {tag}<b>{}</b>", escape(e.title.trim()));
+    let mut s = format!("{marker} <b>{}</b>", escape(e.title.trim()));
     // Collapsed under the headline: the reader scans headlines and expands
     // only what interests them.
     if !summary.is_empty() {
@@ -154,14 +156,17 @@ fn render_entry(e: &Entry, summary_max: usize, lang: Lang) -> String {
         s.push_str("</blockquote>");
     }
     let footer: Vec<String> = e
-        .published
-        .map(|p| published_label(p, lang))
+        .tag
+        .as_deref()
+        .map(|t| format!("#{}", escape(t)))
         .into_iter()
+        .chain(e.published.map(|p| published_label(p, today, lang)))
         .chain((!links.is_empty()).then_some(links))
         .collect();
     if !footer.is_empty() {
-        s.push('\n');
+        s.push_str("\n<i>");
         s.push_str(&footer.join(" · "));
+        s.push_str("</i>");
     }
     s
 }
@@ -229,7 +234,7 @@ pub fn render<'a>(entries: &'a [Entry], when: NaiveDateTime, cfg: &DigestConfig)
     for (group, sec) in groups.iter().zip(&cfg.sections) {
         let heading = format!("<b>{}</b>", escape(&sec.title));
         for (j, e) in group.iter().enumerate() {
-            let entry = render_entry(e, cfg.summary_max_chars, cfg.language);
+            let entry = render_entry(e, cfg.summary_max_chars, when.date(), cfg.language);
             // A section heading never ends a message on its own.
             let block = if j == 0 {
                 format!("{heading}\n\n{entry}")
@@ -331,9 +336,9 @@ mod tests {
             &cfg(),
         ));
         let expected = "<b>Ранок: головне за 21 листопада</b>\n\n<b>Іспанія</b>\n\n\
-            ▪️ <b>IVA &lt;важно&gt;</b>\n<blockquote expandable>Суть новости.</blockquote>\n<a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a>\n\n\
-            ▪️ <b>Четвёртая</b>\n<blockquote expandable>Суть новости.</blockquote>\n<a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a>\n\n\
-            ▪️ <b>Третья</b>\n<blockquote expandable>Суть новости.</blockquote>\n<a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a>";
+            ▪️ <b>IVA &lt;важно&gt;</b>\n<blockquote expandable>Суть новости.</blockquote>\n<i><a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a></i>\n\n\
+            ▪️ <b>Четвёртая</b>\n<blockquote expandable>Суть новости.</blockquote>\n<i><a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a></i>\n\n\
+            ▪️ <b>Третья</b>\n<blockquote expandable>Суть новости.</blockquote>\n<i><a href=\"https://x.es/a?b=1&amp;c=2\">El Comercio</a></i>";
         assert_eq!(text, expected);
     }
 
@@ -401,7 +406,8 @@ mod tests {
         e.tag = Some("ціни".into());
         e.emoji = Some("💶".into());
         let text = one(render(&[e], morning(), &cfg()));
-        assert!(text.contains("\n\n💶 #ціни <b>Світло дешевшає</b>\n"));
+        assert!(text.contains("\n\n💶 <b>Світло дешевшає</b>\n"));
+        assert!(text.contains("</blockquote>\n<i>#ціни · <a href="));
     }
 
     #[test]
@@ -413,7 +419,7 @@ mod tests {
             original_title: "b".into(),
         });
         let text = one(render(&[e], morning(), &cfg()));
-        assert!(text.ends_with("El Comercio</a> · <a href=\"https://lne.es/b\">LNE</a>"));
+        assert!(text.ends_with("El Comercio</a> · <a href=\"https://lne.es/b\">LNE</a></i>"));
     }
 
     #[test]
@@ -478,15 +484,17 @@ mod tests {
         };
         let text = one(render(std::slice::from_ref(&e), morning(), &cfg()));
         assert!(
-            text.contains("Суть новости.</blockquote>\n🕒 29 листопада, 21:40 · <a href="),
+            text.contains("Суть новости.</blockquote>\n<i>29 листопада, 21:40 · <a href="),
             "{text}"
         );
-        let ru = render_entry(&e, 600, Lang::Ru);
-        assert!(ru.contains("🕒 29 ноября, 21:40"));
+        let ru = render_entry(&e, 600, morning().date(), Lang::Ru);
+        assert!(ru.contains("<i>29 ноября, 21:40 · "));
+        let same_day = render_entry(&e, 600, e.published.unwrap().date(), Lang::Uk);
+        assert!(same_day.contains("<i>21:40 · <a href="), "{same_day}");
     }
 
     #[test]
-    fn shows_one_link_per_source_at_most_three() {
+    fn shows_one_link_per_source_at_most_two() {
         let link = |name: &str, url: &str| Link {
             name: name.into(),
             url: url.into(),
@@ -502,8 +510,8 @@ mod tests {
             ],
             ..entry(3, "Вибори")
         };
-        let html = render_entry(&e, 600, Lang::Uk);
-        assert_eq!(html.matches("<a href").count(), 3);
-        assert!(!html.contains("https://a/2") && !html.contains("https://d/1"));
+        let html = render_entry(&e, 600, morning().date(), Lang::Uk);
+        assert_eq!(html.matches("<a href").count(), 2);
+        assert!(!html.contains("https://a/2") && !html.contains("https://c/1"));
     }
 }

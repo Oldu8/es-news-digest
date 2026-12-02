@@ -150,8 +150,19 @@ topics:
     - "Routine weather forecasts (only official alerts that change plans)"
     - "International politics and the war, unless there are direct consequences for Ukrainians in Spain"
     - "Crime, accidents, incidents"
+    - "Animal and farming rules: bird flu, livestock, hunting, crops (readers keep no poultry or cattle)"
     - "Sport"
     - "Celebrities, culture and leisure (except public holidays and schedules, and the 1-2 stories of the bonus section)"
+  # Checked in code on the Spanish headline and lead, before the model: for
+  # subjects it keeps letting through despite `drop`. Any case, substring match.
+  drop_keywords:
+    - gripe aviar
+    - influenza aviar
+    - aves de corral
+    - granjas avícolas
+    - peste porcina
+    - lengua azul
+    - dermatosis nodular
 
 sources:
   - kind: spanified

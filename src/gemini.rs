@@ -388,6 +388,7 @@ mod tests {
                 description: "autónomos and taxes".into(),
             }],
             drop: vec!["sport".into()],
+            drop_keywords: vec![],
         };
         let sections = vec![SectionConfig {
             key: "asturias".into(),

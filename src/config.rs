@@ -202,6 +202,11 @@ pub struct TopicsConfig {
     pub catalog: Vec<TopicConfig>,
     /// Plain-language rules for what to throw away.
     pub drop: Vec<String>,
+    /// Words or phrases (any case) that drop an article before the model sees
+    /// it, when found in its headline or lead: for subjects the model keeps
+    /// letting through despite `drop`.
+    #[serde(default)]
+    pub drop_keywords: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

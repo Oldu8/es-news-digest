@@ -12,7 +12,7 @@ use crate::article::Article;
 use chrono_tz::Tz;
 
 use crate::config::{Config, Secrets, SectionConfig, TopicsConfig};
-use crate::dedup::{dedup, normalize_url, titles_similar};
+use crate::dedup::{dedup, normalize_url, same_subject, titles_similar};
 use crate::gemini::{Gemini, LlmItem, PromptCtx};
 use crate::openai::OpenAi;
 use crate::render::{Entry, Link, render};
@@ -75,6 +75,12 @@ pub fn prepare(
     for a in &stale {
         debug!(url = %a.url, "stale by URL date, skipping");
     }
+    let (fresh, blocked): (Vec<_>, Vec<_>) = fresh
+        .into_iter()
+        .partition(|a| blocked_keyword(a, &cfg.topics.drop_keywords).is_none());
+    for a in &blocked {
+        debug!(title = %a.title, keyword = ?blocked_keyword(a, &cfg.topics.drop_keywords), "dropped by keyword");
+    }
     let mut items = dedup(fresh, cfg.dedup.title_similarity);
     let after_dedup = items.len();
     items.retain(|a| !Store::is_sent(sent, &a.url, &a.title, cfg.dedup.title_similarity));
@@ -83,11 +89,22 @@ pub fn prepare(
     info!(
         total,
         stale = stale.len(),
+        blocked = blocked.len(),
         after_dedup,
         candidates = items.len(),
         "prepared candidates"
     );
     items
+}
+
+/// The first of `keywords` found (case-insensitively) in the article's
+/// headline or lead.
+fn blocked_keyword<'a>(a: &Article, keywords: &'a [String]) -> Option<&'a str> {
+    let text = format!("{} {}", a.title, a.summary.as_deref().unwrap_or_default()).to_lowercase();
+    keywords
+        .iter()
+        .map(|k| k.trim())
+        .find(|k| !k.is_empty() && text.contains(&k.to_lowercase()))
 }
 
 /// Drop stories that were already published: the ones the model marked with
@@ -102,7 +119,7 @@ pub fn drop_repeats(items: Vec<LlmItem>, published: &[String], threshold: f64) -
                 .and_then(|i| published.get(i));
             let similar = published
                 .iter()
-                .find(|p| titles_similar(p, &it.title, threshold));
+                .find(|p| titles_similar(p, &it.title, threshold) || same_subject(p, &it.title));
             match marked.or(similar) {
                 Some(p) => {
                     info!(title = %it.title, published = %p, "already published, skipping");
@@ -389,6 +406,17 @@ mod tests {
     }
 
     #[test]
+    fn keywords_block_articles() {
+        let mut a = art(0);
+        a.title = "Ocho concejos confinan las aves por la Gripe Aviar".into();
+        let kw = vec!["gripe aviar".to_string(), "".to_string()];
+        assert_eq!(blocked_keyword(&a, &kw), Some("gripe aviar"));
+        a.title = "Sube el IVA".into();
+        a.summary = Some("nada que ver".into());
+        assert_eq!(blocked_keyword(&a, &kw), None);
+    }
+
+    #[test]
     fn repeats_are_dropped() {
         let published = vec![
             "Інфляція в Іспанії знизилася до 4,1% у листопаді".to_string(),
@@ -470,6 +498,7 @@ mod tests {
         let topics = TopicsConfig {
             catalog: vec![],
             drop: vec![],
+            drop_keywords: vec![],
         };
         let e = to_entries(
             vec![tree, iva],
@@ -518,6 +547,7 @@ mod tests {
                 description: String::new(),
             }],
             drop: vec![],
+            drop_keywords: vec![],
         };
         let entries = to_entries(items, &arts, &topics, &[], chrono_tz::Europe::Madrid);
         assert_eq!(entries.len(), 1);

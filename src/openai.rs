@@ -188,6 +188,7 @@ mod tests {
                 description: String::new(),
             }],
             drop: vec![],
+            drop_keywords: vec![],
         };
         let s = response_schema(&sections, &topics, Lang::Uk);
         let item = &s["properties"]["items"]["items"];

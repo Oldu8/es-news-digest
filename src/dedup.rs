@@ -73,6 +73,72 @@ pub fn titles_similar(a: &str, b: &str, threshold: f64) -> bool {
     a == b || strsim::sorensen_dice(&a, &b) >= threshold
 }
 
+/// Common words of digest headlines that say nothing about the subject.
+const STOP_STEMS: &[&str] = &[
+    "після",
+    "через",
+    "буде",
+    "будуть",
+    "може",
+    "можуть",
+    "також",
+    "щодо",
+    "який",
+    "яка",
+    "які",
+    "року",
+    "роки",
+    "грудн",
+    "січня",
+    "лютог",
+    "берез",
+    "квітн",
+    "травн",
+    "червн",
+    "липня",
+    "серпн",
+    "вересн",
+    "жовтн",
+    "листо",
+    "іспан",
+    "астур",
+    "нових",
+    "новий",
+    "нова",
+    "нові",
+    "новог",
+    "тепер",
+    "понад",
+    "после",
+    "будет",
+    "могут",
+    "также",
+    "испан",
+    "новые",
+];
+
+/// Subject words of a headline: words of 4+ letters (or any number), cut to
+/// their first 5 letters, so that Ukrainian case endings match ("Авілесі" =
+/// "Авілеса").
+fn subject_stems(title: &str) -> std::collections::HashSet<String> {
+    normalize_title(title)
+        .split(' ')
+        .filter(|w| w.chars().count() >= 4 || w.chars().any(|c| c.is_ascii_digit()))
+        .map(|w| w.chars().take(5).collect::<String>())
+        .filter(|w| !STOP_STEMS.contains(&w.as_str()))
+        .collect()
+}
+
+/// Two headlines about the same subject, in other words: at least 3 subject
+/// words shared, and they make up 60% of the shorter headline's ones. A
+/// backstop for the model's `repeat_of`, which it sometimes forgets.
+pub fn same_subject(a: &str, b: &str) -> bool {
+    let (a, b) = (subject_stems(a), subject_stems(b));
+    let shared = a.intersection(&b).count();
+    let smaller = a.len().min(b.len());
+    shared >= 3 && shared * 10 >= smaller * 6
+}
+
 /// Remove duplicates, keeping the first occurrence (source order in the config
 /// therefore decides who wins). When a later duplicate has a summary and the
 /// kept one does not, the summary is carried over.
@@ -100,6 +166,31 @@ pub fn dedup(articles: Vec<Article>, threshold: f64) -> Vec<Article> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_subject_in_other_words() {
+        let yume = "Yume в Авілесі отримав першу зірку Michelin";
+        assert!(same_subject(
+            yume,
+            "Ресторан Yume з Авілеса отримав зірку Michelin"
+        ));
+        assert!(same_subject(
+            "Сім concejos Астурії забороняють вигул птиці через пташиний грип",
+            "Вісім concejos Астурії забороняють вигул свійської птиці через пташиний грип"
+        ));
+        assert!(!same_subject(
+            yume,
+            "В Авілесі ставлять різдвяну ялинку на El Parche"
+        ));
+        assert!(!same_subject(
+            "Euríbor зріс до 3,314% у листопаді",
+            "Euríbor впав до 2,9% у жовтні"
+        ));
+        assert!(!same_subject(
+            "З 1 грудня туристична оренда обкладається IVA 10%",
+            "Ліміт 22% на споживчі кредити з 25 лютого"
+        ));
+    }
     use chrono::Utc;
 
     fn art(title: &str, url: &str, summary: Option<&str>) -> Article {
