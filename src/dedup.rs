@@ -129,12 +129,21 @@ fn subject_stems(title: &str) -> std::collections::HashSet<String> {
         .collect()
 }
 
+/// Two stems are one word when one starts with the other: a 4-letter word
+/// keeps its whole form ("уряд"), its other cases are cut to 5 ("уряду").
+fn stems_match(a: &str, b: &str) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
 /// Two headlines about the same subject, in other words: at least 3 subject
 /// words shared, and they make up 60% of the shorter headline's ones. A
 /// backstop for the model's `repeat_of`, which it sometimes forgets.
 pub fn same_subject(a: &str, b: &str) -> bool {
     let (a, b) = (subject_stems(a), subject_stems(b));
-    let shared = a.intersection(&b).count();
+    let shared = a
+        .iter()
+        .filter(|x| b.iter().any(|y| stems_match(x, y)))
+        .count();
     let smaller = a.len().min(b.len());
     shared >= 3 && shared * 10 >= smaller * 6
 }
@@ -181,6 +190,14 @@ mod tests {
         assert!(!same_subject(
             yume,
             "В Авілесі ставлять різдвяну ялинку на El Parche"
+        ));
+        assert!(same_subject(
+            "Feijóo і Abascal почали переговори про новий уряд",
+            "Почалися переговори про формування нового уряду Іспанії"
+        ));
+        assert!(!same_subject(
+            "Feijóo і Abascal почали переговори про новий уряд",
+            "PP і Vox домовилися про новий уряд"
         ));
         assert!(!same_subject(
             "Euríbor зріс до 3,314% у листопаді",

@@ -222,9 +222,14 @@ pub fn build_prompt(articles: &[Article], ctx: &PromptCtx) -> String {
          - Return ALL stories that fit TOPICS, even non-urgent ones (importance 2-3). Do not \
            drop stories for brevity: the count depends only on the day. Return an empty list \
            only if nothing fits. At most {} items.\n\
-         - summary: 2-4 sentences, up to 500 characters. Give the main point and every practical \
-           detail from the lead: who is affected, amounts, percentages, dates and deadlines, \
-           what to do.\n\
+         - summary: 2-4 sentences, up to 500 characters. The first sentence says what happened \
+           in plain words; the next ones say what it means for the reader in practice (the \
+           `reader_effect`: what they pay or get, what to do and by when, what to expect, e.g. \
+           \"heavy traffic and more police checks on the roads from 4 December 15:00 to 8 December: \
+           leave outside peak hours\"), with every practical detail from the lead: who is \
+           affected, amounts, percentages, dates and deadlines. Use only consequences that \
+           follow directly from the article; never invent facts. Do not leave internal jargon \
+           unexplained (\"спецоперація\", \"операційний план\"): say what it is for people.\n\
          - Write `title` and `summary` in {}. Keep Spanish terms and abbreviations as they \
            are, in Latin letters (IVA, IRPF, IPC, NIE, TIE, SEPE, DGT, cuota, cita previa).\n\n\
          NEWS (id | published | source | section | headline | lead):\n",

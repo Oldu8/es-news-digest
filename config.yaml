@@ -134,7 +134,7 @@ topics:
       title: "🇺🇦 Українці в Іспанії"
       tag: українці
       emoji: "🇺🇦"
-      description: "news about Ukrainians in Spain: Spanish decisions on Ukrainian refugees, help programmes, community events, consular news"
+      description: "news that explicitly names Ukrainians, Ukraine or temporary protection (protección temporal): Spanish decisions on Ukrainian refugees, help programmes, community events, consular news. General migration news (EU migration pact, solidarity fund, boats to the Canaries) is NOT this topic: drop it unless it changes something for people already living in Spain"
     - key: calendar
       title: "📅 Свята й графіки"
       tag: свята
